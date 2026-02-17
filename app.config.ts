@@ -32,7 +32,7 @@ const env = {
   appSlug: "controle-ponto",
   // S3 URL of the app logo - set this to the URL returned by generate_image when creating custom logo
   // Leave empty to use the default icon from assets/images/icon.png
-  logoUrl: "",
+  logoUrl: "https://private-us-east-1.manuscdn.com/sessionFile/2fTlQQE14xxGPpil8fQwgA/sandbox/Oqnyj6mTFp9FTd41T3Sb94-img-1_1771341865000_na1fn_Y29udHJvbGUtcG9udG8taWNvbg.png?x-oss-process=image/resize,w_1920,h_1920/format,webp/quality,q_80&Expires=1798761600&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly9wcml2YXRlLXVzLWVhc3QtMS5tYW51c2Nkbi5jb20vc2Vzc2lvbkZpbGUvMmZUbFFRRTE0eHhHUHBpbDhmUXdnQS9zYW5kYm94L09xbnlqNm1URnA5RlRkNDFUM1NiOTQtaW1nLTFfMTc3MTM0MTg2NTAwMF9uYTFmbl9ZMjl1ZEhKdmJHVXRjRzl1ZEc4dGFXTnZiZy5wbmc~eC1vc3MtcHJvY2Vzcz1pbWFnZS9yZXNpemUsd18xOTIwLGhfMTkyMC9mb3JtYXQsd2VicC9xdWFsaXR5LHFfODAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3OTg3NjE2MDB9fX1dfQ__&Key-Pair-Id=K2HSFNDJXOU9YS&Signature=u8sZO0WHCR7YvZr35mxG1O0tefrXDb3~gcVMI4-BbP2ivqFQavMiApKqIZ5KHecsGYWQIHyhr1JCnRDpBwb-ERlk7XEkhDw4Vpt8z~XPkAudGC-mTht7IKh5DYgisf5wJPEer7ZuasgQO7oQXyTKMhquGrSGzzLxuQZ~KqA4X3MRn4SsfVCdYLtB7ZveKOtLZGBtPI6cnKRiN6~mnKKbBOy7Fpi0j4zH8rkSYzhp0hsfk0bVqTGIo6im20sGCNq~EAnCGa6j8ahd4Atx4vd4G6N3FrbzC1jdqxtQEaw8we9Ch6aUOLD-EP2N6320SqXIplzhWoS8vk0lkKOHyvWyeg__",
   scheme: schemeFromBundleId,
   iosBundleId: bundleId,
   androidPackage: bundleId,
