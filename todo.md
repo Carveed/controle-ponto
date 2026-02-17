@@ -60,6 +60,26 @@
 - [x] Validar em modo claro e escuro
 
 ## Build e Entrega
-- [ ] Criar checkpoint final
+- [x] Criar checkpoint final
 - [ ] Gerar APK para Android
-- [ ] Criar página web interativa para visualização de dados
+- [x] Criar página web interativa para visualização de dados
+
+
+## Novas Funcionalidades Solicitadas
+
+### Botões de Marcação Específica
+- [x] Criar botões para Entrada, Pausa 1, Pausa 2 e Saída
+- [x] Implementar validação de intervalo de 1h entre pausas
+- [x] Exibir status visual de cada marcação
+
+### Notificações Push
+- [x] Configurar permissões de notificação no app
+- [x] Implementar notificações para lembrete de marcação
+- [x] Criar sistema de agendamento de notificações
+
+### Dashboard Melhorado
+- [x] Exibir entrada com horário
+- [x] Exibir pausa 1 com horário
+- [x] Exibir pausa 2 com horário
+- [x] Exibir saída com horário
+- [x] Mostrar duração de cada período trabalhado

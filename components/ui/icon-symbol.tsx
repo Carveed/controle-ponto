@@ -6,7 +6,7 @@ import { ComponentProps } from "react";
 import { OpaqueColorValue, type StyleProp, type TextStyle } from "react-native";
 
 type IconMapping = Record<string, ComponentProps<typeof MaterialIcons>["name"]>;
-type IconSymbolName = keyof typeof MAPPING;
+type IconSymbolName = keyof typeof MAPPING | string;
 
 /**
  * Add your SF Symbols to Material Icons mappings here.
@@ -20,6 +20,7 @@ const MAPPING = {
   "chevron.right": "chevron-right",
   "calendar": "calendar-today",
   "bar-chart": "bar-chart",
+  "bell": "notifications-active",
   "settings": "settings",
 };
 
@@ -40,5 +41,6 @@ export function IconSymbol({
   style?: StyleProp<TextStyle>;
   weight?: SymbolWeight;
 }) {
-  return <MaterialIcons color={color} size={size} name={MAPPING[name] as any} style={style} />;
+  const iconName = MAPPING[name as keyof typeof MAPPING] || 'help';
+  return <MaterialIcons color={color} size={size} name={iconName as any} style={style} />;
 }

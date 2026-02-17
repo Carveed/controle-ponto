@@ -1,16 +1,19 @@
 import { useState, useEffect } from "react";
-import { ScrollView, Text, View, Pressable, Platform } from "react-native";
+import { ScrollView, Text, View, Pressable, Platform, Alert } from "react-native";
 import * as Haptics from "expo-haptics";
 import { ScreenContainer } from "@/components/screen-container";
 import { loadDayRecord, saveDayRecord, loadSettings } from "@/lib/storage";
 import { getTodayDate, calculateDayMinutes, formatMinutes } from "@/lib/calculations";
+import { setupNotifications, sendInstantNotification } from "@/lib/notifications";
 import { DayRecord, TimeEntry, Settings } from "@/types/time-tracking";
+
+type ClockType = 'in' | 'break1_start' | 'break1_end' | 'break2_start' | 'break2_end' | 'out';
 
 export default function HomeScreen() {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [todayRecord, setTodayRecord] = useState<DayRecord | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [isWorking, setIsWorking] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   // Atualizar relógio a cada segundo
   useEffect(() => {
@@ -24,28 +27,15 @@ export default function HomeScreen() {
   // Carregar dados ao montar
   useEffect(() => {
     loadData();
+    initializeNotifications();
   }, []);
 
-  // Verificar se está trabalhando
-  useEffect(() => {
-    if (!todayRecord) {
-      setIsWorking(false);
-      return;
+  const initializeNotifications = async () => {
+    if (Platform.OS !== "web") {
+      const enabled = await setupNotifications();
+      setNotificationsEnabled(enabled || false);
     }
-
-    const sorted = [...todayRecord.entries].sort((a, b) => 
-      new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-    );
-
-    const lastEntry = sorted[0];
-    if (!lastEntry) {
-      setIsWorking(false);
-      return;
-    }
-
-    // Está trabalhando se a última marcação foi 'in' ou 'break_end'
-    setIsWorking(lastEntry.type === 'in' || lastEntry.type === 'break_end');
-  }, [todayRecord]);
+  };
 
   const loadData = async () => {
     const today = getTodayDate();
@@ -56,7 +46,7 @@ export default function HomeScreen() {
     setSettings(config);
   };
 
-  const handleClockIn = async () => {
+  const handleClockAction = async (type: ClockType) => {
     if (Platform.OS !== "web") {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
@@ -64,10 +54,75 @@ export default function HomeScreen() {
     const today = getTodayDate();
     const now = new Date().toISOString();
 
+    // Validações
+    if (!todayRecord) {
+      // Primeiro ponto do dia deve ser entrada
+      if (type !== 'in') {
+        Alert.alert("Erro", "Primeira marcação deve ser de entrada");
+        return;
+      }
+    } else {
+      // Verificar sequência lógica
+      const lastEntry = getLastEntry();
+      
+      // Contar quantas pausas já foram marcadas
+      const breakStarts = todayRecord.entries.filter((e: TimeEntry) => e.type === 'break_start').length;
+      const breakEnds = todayRecord.entries.filter((e: TimeEntry) => e.type === 'break_end').length;
+
+      if (type === 'in' && lastEntry && (lastEntry.type === 'in' || (lastEntry.type === 'break_end' && breakStarts > breakEnds))) {
+        Alert.alert("Erro", "Você já marcou entrada. Marque pausa ou saída.");
+        return;
+      }
+
+      if ((type === 'break1_start' as any) && (!lastEntry || lastEntry.type !== 'in')) {
+        Alert.alert("Erro", "Marque entrada primeiro");
+        return;
+      }
+
+      if ((type === 'break1_end' as any) && (!lastEntry || lastEntry.type !== 'break_start' || breakStarts !== breakEnds + 1)) {
+        Alert.alert("Erro", "Marque início da pausa 1 primeiro");
+        return;
+      }
+
+      if ((type === 'break2_start' as any) && (!lastEntry || lastEntry.type !== 'break_end' || breakStarts !== breakEnds + 1)) {
+        Alert.alert("Erro", "Marque fim da pausa 1 primeiro");
+        return;
+      }
+
+      if ((type === 'break2_end' as any) && (!lastEntry || lastEntry.type !== 'break_start' || breakStarts !== breakEnds + 1)) {
+        Alert.alert("Erro", "Marque início da pausa 2 primeiro");
+        return;
+      }
+
+      if (type === 'out' && (!lastEntry || lastEntry.type !== 'break_end' || breakEnds !== 2)) {
+        Alert.alert("Erro", "Marque fim da pausa 2 primeiro");
+        return;
+      }
+
+      // Validar intervalo de 1h entre pausas
+      if ((type === 'break2_start' as any) && lastEntry && lastEntry.type === 'break_end' && breakEnds === 1) {
+        const break1End = new Date(lastEntry.timestamp);
+        const nowDate = typeof now === 'string' ? new Date(now) : new Date();
+        const timeDiff = nowDate.getTime() - break1End.getTime();
+        const hoursDiff = timeDiff / (1000 * 60 * 60);
+
+        if (hoursDiff < 1) {
+          Alert.alert(
+            "Aviso",
+            `Intervalo de pausa deve ser de 1 hora. Faltam ${(1 - hoursDiff).toFixed(2)} horas.`
+          );
+          return;
+        }
+      }
+    }
+
+    // Criar nova entrada
     const newEntry: TimeEntry = {
       id: `${Date.now()}`,
       timestamp: now,
-      type: isWorking ? 'out' : 'in',
+      type: type === 'break1_start' || type === 'break2_start' ? 'break_start' : 
+            type === 'break1_end' || type === 'break2_end' ? 'break_end' :
+            (type as any),
     };
 
     let record = todayRecord;
@@ -87,6 +142,30 @@ export default function HomeScreen() {
 
     await saveDayRecord(record);
     setTodayRecord(record);
+
+    // Enviar notificação
+    if (notificationsEnabled) {
+      const labels: Record<ClockType, string> = {
+        'in': '✅ Entrada marcada',
+        'break1_start': '☕ Pausa 1 iniciada',
+        'break1_end': '🔔 Pausa 1 finalizada',
+        'break2_start': '☕ Pausa 2 iniciada',
+        'break2_end': '🔔 Pausa 2 finalizada',
+        'out': '👋 Saída marcada',
+      };
+
+      await sendInstantNotification(
+        labels[type],
+        `Horário: ${new Date(now).toLocaleTimeString('pt-BR')}`
+      );
+    }
+  };
+
+  const getLastEntry = () => {
+    if (!todayRecord || todayRecord.entries.length === 0) return null;
+    return [...todayRecord.entries].sort((a, b) => 
+      new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    )[0];
   };
 
   const formatTime = (date: Date) => {
@@ -109,26 +188,43 @@ export default function HomeScreen() {
     return `${dayName}, ${day} de ${month} de ${year}`;
   };
 
-  const getLastEntries = () => {
-    if (!todayRecord || todayRecord.entries.length === 0) return [];
-    
-    return [...todayRecord.entries]
-      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-      .slice(0, 3);
-  };
+  const getClockEntries = () => {
+    if (!todayRecord) return { in: null, break1Start: null, break1End: null, break2Start: null, break2End: null, out: null };
 
-  const getEntryLabel = (type: string) => {
-    switch (type) {
-      case 'in': return 'Entrada';
-      case 'out': return 'Saída';
-      case 'break_start': return 'Início Pausa';
-      case 'break_end': return 'Fim Pausa';
-      default: return type;
+    const entries = todayRecord.entries;
+    let inEntry = null, break1Start = null, break1End = null, break2Start = null, break2End = null, outEntry = null;
+    let breakCount = 0;
+
+    for (const entry of entries) {
+      if (entry.type === 'in') {
+        inEntry = entry;
+      } else if (entry.type === 'break_start') {
+        breakCount++;
+        if (breakCount === 1) break1Start = entry;
+        else if (breakCount === 2) break2Start = entry;
+      } else if (entry.type === 'break_end') {
+        if (breakCount === 1) break1End = entry;
+        else if (breakCount === 2) break2End = entry;
+      } else if (entry.type === 'out') {
+        outEntry = entry;
+      }
     }
+
+    return { in: inEntry, break1Start, break1End, break2Start, break2End, out: outEntry };
   };
 
+  const calculatePeriodMinutes = (start: TimeEntry | null, end: TimeEntry | null) => {
+    if (!start || !end) return 0;
+    const diff = new Date(end.timestamp).getTime() - new Date(start.timestamp).getTime();
+    return Math.floor(diff / (1000 * 60));
+  };
+
+  const clocks = getClockEntries();
   const workedMinutes = todayRecord ? calculateDayMinutes(todayRecord.entries) : 0;
-  const lastEntries = getLastEntries();
+
+  const period1Minutes = calculatePeriodMinutes(clocks.in, clocks.break1Start);
+  const period2Minutes = calculatePeriodMinutes(clocks.break1End, clocks.break2Start);
+  const period3Minutes = calculatePeriodMinutes(clocks.break2End, clocks.out);
 
   return (
     <ScreenContainer className="bg-background">
@@ -136,7 +232,7 @@ export default function HomeScreen() {
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingVertical: 16 }}
         showsVerticalScrollIndicator={false}
       >
-        <View className="flex-1 gap-6">
+        <View className="flex-1 gap-4">
           {/* Card de Data e Hora */}
           <View className="bg-surface rounded-3xl p-6 shadow-sm border border-border">
             <Text className="text-sm text-muted text-center mb-2">
@@ -147,77 +243,158 @@ export default function HomeScreen() {
             </Text>
           </View>
 
-          {/* Status */}
-          <View className="items-center">
-            <View className={`px-4 py-2 rounded-full ${isWorking ? 'bg-success/20' : 'bg-muted/20'}`}>
-              <Text className={`text-sm font-semibold ${isWorking ? 'text-success' : 'text-muted'}`}>
-                {isWorking ? '● Trabalhando' : '○ Fora do expediente'}
+          {/* Botões de Marcação */}
+          <View className="gap-3">
+            {/* Entrada */}
+            <Pressable
+              onPress={() => handleClockAction('in')}
+              disabled={clocks.in !== null}
+              style={({ pressed }) => [
+                {
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
+                  opacity: clocks.in !== null ? 0.5 : (pressed ? 0.9 : 1),
+                },
+              ]}
+              className={`rounded-2xl p-4 items-center justify-center ${
+                clocks.in ? 'bg-success/20' : 'bg-primary'
+              }`}
+            >
+              <Text className={`text-lg font-bold ${clocks.in ? 'text-success' : 'text-white'}`}>
+                {clocks.in ? `✓ Entrada: ${new Date(clocks.in.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '📍 Marcar Entrada'}
               </Text>
+            </Pressable>
+
+            {/* Pausa 1 */}
+            <View className="flex-row gap-2">
+              <Pressable
+                onPress={() => handleClockAction('break1_start')}
+                disabled={!clocks.in || clocks.break1Start !== null}
+                style={({ pressed }) => [
+                  { flex: 1 },
+                  {
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                    opacity: !clocks.in || clocks.break1Start !== null ? 0.5 : (pressed ? 0.9 : 1),
+                  },
+                ]}
+                className={`rounded-2xl p-4 items-center justify-center ${
+                  clocks.break1Start ? 'bg-warning/20' : 'bg-primary'
+                }`}
+              >
+                <Text className={`text-sm font-bold ${clocks.break1Start ? 'text-warning' : 'text-white'}`}>
+                  {clocks.break1Start ? `☕ ${new Date(clocks.break1Start.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '☕ Pausa 1'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => handleClockAction('break1_end')}
+                disabled={!clocks.break1Start || clocks.break1End !== null}
+                style={({ pressed }) => [
+                  { flex: 1 },
+                  {
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                    opacity: !clocks.break1Start || clocks.break1End !== null ? 0.5 : (pressed ? 0.9 : 1),
+                  },
+                ]}
+                className={`rounded-2xl p-4 items-center justify-center ${
+                  clocks.break1End ? 'bg-success/20' : 'bg-primary'
+                }`}
+              >
+                <Text className={`text-sm font-bold ${clocks.break1End ? 'text-success' : 'text-white'}`}>
+                  {clocks.break1End ? `✓ ${new Date(clocks.break1End.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '✓ Fim'}
+                </Text>
+              </Pressable>
             </View>
+
+            {/* Pausa 2 */}
+            <View className="flex-row gap-2">
+              <Pressable
+                onPress={() => handleClockAction('break2_start')}
+                disabled={!clocks.break1End || clocks.break2Start !== null}
+                style={({ pressed }) => [
+                  { flex: 1 },
+                  {
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                    opacity: !clocks.break1End || clocks.break2Start !== null ? 0.5 : (pressed ? 0.9 : 1),
+                  },
+                ]}
+                className={`rounded-2xl p-4 items-center justify-center ${
+                  clocks.break2Start ? 'bg-warning/20' : 'bg-primary'
+                }`}
+              >
+                <Text className={`text-sm font-bold ${clocks.break2Start ? 'text-warning' : 'text-white'}`}>
+                  {clocks.break2Start ? `☕ ${new Date(clocks.break2Start.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '☕ Pausa 2'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => handleClockAction('break2_end')}
+                disabled={!clocks.break2Start || clocks.break2End !== null}
+                style={({ pressed }) => [
+                  { flex: 1 },
+                  {
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                    opacity: !clocks.break2Start || clocks.break2End !== null ? 0.5 : (pressed ? 0.9 : 1),
+                  },
+                ]}
+                className={`rounded-2xl p-4 items-center justify-center ${
+                  clocks.break2End ? 'bg-success/20' : 'bg-primary'
+                }`}
+              >
+                <Text className={`text-sm font-bold ${clocks.break2End ? 'text-success' : 'text-white'}`}>
+                  {clocks.break2End ? `✓ ${new Date(clocks.break2End.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '✓ Fim'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Saída */}
+            <Pressable
+              onPress={() => handleClockAction('out')}
+              disabled={!clocks.break2End || clocks.out !== null}
+              style={({ pressed }) => [
+                {
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
+                  opacity: !clocks.break2End || clocks.out !== null ? 0.5 : (pressed ? 0.9 : 1),
+                },
+              ]}
+              className={`rounded-2xl p-4 items-center justify-center ${
+                clocks.out ? 'bg-error/20' : 'bg-primary'
+              }`}
+            >
+              <Text className={`text-lg font-bold ${clocks.out ? 'text-error' : 'text-white'}`}>
+                {clocks.out ? `👋 Saída: ${new Date(clocks.out.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '👋 Marcar Saída'}
+              </Text>
+            </Pressable>
           </View>
 
-          {/* Botão Principal */}
-          <Pressable
-            onPress={handleClockIn}
-            style={({ pressed }) => [
-              {
-                transform: [{ scale: pressed ? 0.97 : 1 }],
-                opacity: pressed ? 0.9 : 1,
-              },
-            ]}
-            className="bg-primary rounded-2xl p-6 shadow-lg items-center justify-center"
-          >
-            <Text className="text-white text-2xl font-bold">
-              {isWorking ? '🚪 Marcar Saída' : '⏰ Marcar Entrada'}
-            </Text>
-          </Pressable>
+          {/* Resumo de Períodos */}
+          {clocks.in && (
+            <View className="bg-surface rounded-2xl p-5 border border-border gap-3">
+              <Text className="text-lg font-semibold text-foreground">Períodos Trabalhados</Text>
+              
+              {clocks.break1Start && (
+                <View className="flex-row justify-between items-center py-2 border-b border-border/50">
+                  <Text className="text-foreground">Período 1 (Entrada → Pausa 1):</Text>
+                  <Text className="text-primary font-bold">{formatMinutes(period1Minutes)}</Text>
+                </View>
+              )}
 
-          {/* Resumo do Dia */}
-          <View className="bg-surface rounded-2xl p-5 border border-border">
-            <Text className="text-lg font-semibold text-foreground mb-3">
-              Resumo de Hoje
-            </Text>
-            <View className="flex-row justify-between items-center">
-              <Text className="text-muted">Horas trabalhadas:</Text>
-              <Text className="text-xl font-bold text-primary">
-                {formatMinutes(workedMinutes)}
-              </Text>
-            </View>
-          </View>
+              {clocks.break1End && clocks.break2Start && (
+                <View className="flex-row justify-between items-center py-2 border-b border-border/50">
+                  <Text className="text-foreground">Período 2 (Pausa 1 → Pausa 2):</Text>
+                  <Text className="text-primary font-bold">{formatMinutes(period2Minutes)}</Text>
+                </View>
+              )}
 
-          {/* Últimas Marcações */}
-          {lastEntries.length > 0 && (
-            <View className="bg-surface rounded-2xl p-5 border border-border">
-              <Text className="text-lg font-semibold text-foreground mb-3">
-                Últimas Marcações
-              </Text>
-              <View className="gap-3">
-                {lastEntries.map((entry) => {
-                  const time = new Date(entry.timestamp);
-                  return (
-                    <View 
-                      key={entry.id} 
-                      className="flex-row justify-between items-center py-2 border-b border-border/50 last:border-b-0"
-                    >
-                      <View className="flex-row items-center gap-3">
-                        <View className={`w-2 h-2 rounded-full ${
-                          entry.type === 'in' || entry.type === 'break_end' 
-                            ? 'bg-success' 
-                            : 'bg-error'
-                        }`} />
-                        <Text className="text-foreground font-medium">
-                          {getEntryLabel(entry.type)}
-                        </Text>
-                      </View>
-                      <Text className="text-muted">
-                        {time.toLocaleTimeString('pt-BR', { 
-                          hour: '2-digit', 
-                          minute: '2-digit' 
-                        })}
-                      </Text>
-                    </View>
-                  );
-                })}
+              {clocks.break2End && (
+                <View className="flex-row justify-between items-center py-2 border-b border-border/50">
+                  <Text className="text-foreground">Período 3 (Pausa 2 → Saída):</Text>
+                  <Text className="text-primary font-bold">{formatMinutes(period3Minutes)}</Text>
+                </View>
+              )}
+
+              <View className="flex-row justify-between items-center pt-2 border-t border-border">
+                <Text className="text-foreground font-semibold">Total de Hoje:</Text>
+                <Text className="text-2xl font-bold text-primary">{formatMinutes(workedMinutes)}</Text>
               </View>
             </View>
           )}
